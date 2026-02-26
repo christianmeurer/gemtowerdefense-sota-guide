@@ -8,16 +8,111 @@ const PORT = 4173;
 const ROOT = process.cwd();
 
 const ARTIFACTS_DIR = path.join(ROOT, "artifacts");
-const SHOTS_DIR = path.join(ARTIFACTS_DIR, "screenshots");
-const SUMMARY_PATH = path.join(ARTIFACTS_DIR, "run_summary.json");
-const LOG_PATH = path.join(ARTIFACTS_DIR, "run_log.json");
-const TRACE_PATH = path.join(ARTIFACTS_DIR, "trace.zip");
-
 const STEP_WAIT_MS = 250;
 const WAVE_TIMEOUT_MS = 120_000;
-const TARGET_WAVES = 3;
+
+const DEFAULT_POLICY = {
+  typeWeights: {
+    Topaz: 1.25,
+    Sapphire: 1.2,
+    Diamond: 1.1,
+    Aquamarine: 1.0,
+    Emerald: 0.95,
+    Ruby: 0.9,
+    Opal: 0.75,
+    Amethyst: 0.7,
+  },
+  qualityWeights: {
+    Chipped: 0.0,
+    Flawed: 0.45,
+    Normal: 0.95,
+    Flawless: 1.45,
+    Perfect: 2.1,
+    Great: 2.8,
+  },
+  upgrade: {
+    bias: -0.2,
+    gold_factor: 1.35,
+    wave_factor: 0.85,
+  },
+  source: "heuristic-default",
+};
 
 const API_ENDPOINTS = new Set(["/seed", "/tower", "/action", "/highscore"]);
+
+function parseArgs(argv) {
+  const options = {
+    policyPath: null,
+    difficulty: "normal",
+    waves: 3,
+    outPrefix: "run",
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--policy" && i + 1 < argv.length) {
+      options.policyPath = argv[i + 1];
+      i += 1;
+      continue;
+    }
+    if (arg === "--difficulty" && i + 1 < argv.length) {
+      options.difficulty = String(argv[i + 1]).toLowerCase();
+      i += 1;
+      continue;
+    }
+    if (arg === "--waves" && i + 1 < argv.length) {
+      const parsed = Number.parseInt(argv[i + 1], 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        options.waves = parsed;
+      }
+      i += 1;
+      continue;
+    }
+    if (arg === "--out-prefix" && i + 1 < argv.length) {
+      options.outPrefix = String(argv[i + 1]).trim() || options.outPrefix;
+      i += 1;
+      continue;
+    }
+  }
+
+  if (!["easy", "normal", "hard", "extreme", "survival"].includes(options.difficulty)) {
+    options.difficulty = "normal";
+  }
+
+  return options;
+}
+
+function loadPolicy(policyPath) {
+  if (!policyPath) {
+    return DEFAULT_POLICY;
+  }
+
+  const full = path.isAbsolute(policyPath) ? policyPath : path.join(ROOT, policyPath);
+  if (!fs.existsSync(full)) {
+    return {
+      ...DEFAULT_POLICY,
+      source: `heuristic-default (policy file not found: ${policyPath})`,
+    };
+  }
+
+  const raw = JSON.parse(fs.readFileSync(full, "utf8"));
+
+  return {
+    typeWeights: {
+      ...DEFAULT_POLICY.typeWeights,
+      ...(raw.type_weights || raw.typeWeights || {}),
+    },
+    qualityWeights: {
+      ...DEFAULT_POLICY.qualityWeights,
+      ...(raw.quality_weights || raw.qualityWeights || {}),
+    },
+    upgrade: {
+      ...DEFAULT_POLICY.upgrade,
+      ...(raw.upgrade || {}),
+    },
+    source: raw.source || raw.version || `loaded:${policyPath}`,
+  };
+}
 
 function ensureDir(p) {
   if (!fs.existsSync(p)) fs.mkdirSync(p, { recursive: true });
@@ -217,11 +312,11 @@ async function getState(page) {
   });
 }
 
-async function capture(page, log, label) {
+async function capture(page, log, label, shotsDir) {
   const state = await getState(page);
   const idx = String(log.length + 1).padStart(3, "0");
   const shotName = `${idx}_${label}.png`;
-  const shotPath = path.join(SHOTS_DIR, shotName);
+  const shotPath = path.join(shotsDir, shotName);
 
   await page.screenshot({ path: shotPath, fullPage: true });
 
@@ -236,16 +331,26 @@ async function capture(page, log, label) {
   return entry;
 }
 
-async function setDifficultyNormal(page) {
-  return page.evaluate(() => {
+async function setDifficulty(page, difficulty) {
+  return page.evaluate((difficultyName) => {
     const scene = window.__gemGame.scene.keys.GemTD;
-    const diff = window.GemTD.DiffLevel.Normal;
+    const map = {
+      easy: window.GemTD.DiffLevel.Easy,
+      normal: window.GemTD.DiffLevel.Normal,
+      hard: window.GemTD.DiffLevel.Hard,
+      extreme: window.GemTD.DiffLevel.Extreme,
+      survival: window.GemTD.DiffLevel.Survival,
+    };
+
+    const diff = map[difficultyName] ?? map.normal;
     scene.diffButton(diff);
+
     return {
       phase: scene.gamePhase,
       phaseName: window.GemTD.Phases[scene.gamePhase],
+      difficulty: difficultyName,
     };
-  });
+  }, difficulty);
 }
 
 async function ensurePlacePhase(page) {
@@ -302,12 +407,11 @@ async function placeFiveTowers(page, candidateTiles) {
   }, candidateTiles);
 }
 
-async function chooseAndKeep(page) {
-  return page.evaluate(() => {
+async function chooseAndKeep(page, policy) {
+  return page.evaluate((policyIn) => {
     const scene = window.__gemGame.scene.keys.GemTD;
     const phases = window.GemTD.Phases;
 
-    const preferred = ["Topaz", "Sapphire", "Diamond", "Aquamarine", "Emerald", "Ruby"];
     const roundTowers = Array.isArray(scene.roundTowers) ? scene.roundTowers : [];
     if (roundTowers.length === 0) {
       return {
@@ -318,21 +422,57 @@ async function chooseAndKeep(page) {
       };
     }
 
-    let pick = null;
-    for (const p of preferred) {
-      pick = roundTowers.find((t) => (t.towerName || "").includes(p));
-      if (pick) break;
-    }
-    if (!pick) pick = roundTowers[0];
+    const parseTowerName = (name) => {
+      const parts = String(name || "").trim().split(/\s+/);
+      if (parts.length >= 2) {
+        return {
+          quality: parts[0],
+          towerType: parts.slice(1).join(" "),
+        };
+      }
+      return {
+        quality: "Chipped",
+        towerType: parts[0] || "Topaz",
+      };
+    };
+
+    const scored = roundTowers.map((tower) => {
+      const parsed = parseTowerName(tower.towerName || "");
+      const typeScore = Number(policyIn.typeWeights?.[parsed.towerType] ?? 0);
+      const qualityScore = Number(policyIn.qualityWeights?.[parsed.quality] ?? 0);
+      const score = typeScore + qualityScore;
+      return {
+        id: tower.id,
+        name: tower.towerName || "",
+        score,
+      };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    const pick = roundTowers.find((t) => t.id === scored[0].id) || roundTowers[0];
 
     scene.towerClicked(pick);
+
+    const parseLevel = () => {
+      const text = scene.levelText && typeof scene.levelText.text === "string" ? scene.levelText.text : "";
+      const m = text.match(/\d+/);
+      return m ? Number(m[0]) : 1;
+    };
 
     let upgradedChance = false;
     if (typeof scene.getUpgradeChanceCost === "function") {
       const cost = scene.getUpgradeChanceCost();
       if (typeof cost === "number" && scene.gold >= cost) {
-        scene.upgradeChancesClicked();
-        upgradedChance = true;
+        const currentWave = parseLevel();
+        const signal =
+          Number(policyIn.upgrade?.bias ?? -0.2) +
+          Number(policyIn.upgrade?.gold_factor ?? 1.0) * ((scene.gold - cost) / Math.max(cost, 1)) +
+          Number(policyIn.upgrade?.wave_factor ?? 0.0) * (currentWave / 50.0);
+
+        if (signal > 0) {
+          scene.upgradeChancesClicked();
+          upgradedChance = true;
+        }
       }
     }
 
@@ -342,11 +482,12 @@ async function chooseAndKeep(page) {
       ok: true,
       pickedName: pick.towerName || null,
       pickedId: pick.id,
+      rankedCandidates: scored,
       upgradedChance,
       phase: scene.gamePhase,
       phaseName: phases[scene.gamePhase],
     };
-  });
+  }, policy);
 }
 
 async function waitWaveEnd(page) {
@@ -368,8 +509,16 @@ async function waitWaveEnd(page) {
 }
 
 async function run() {
+  const options = parseArgs(process.argv.slice(2));
+  const policy = loadPolicy(options.policyPath);
+
+  const summaryPath = path.join(ARTIFACTS_DIR, `${options.outPrefix}_summary.json`);
+  const logPath = path.join(ARTIFACTS_DIR, `${options.outPrefix}_log.json`);
+  const tracePath = path.join(ARTIFACTS_DIR, `${options.outPrefix}_trace.zip`);
+  const shotsDir = path.join(ARTIFACTS_DIR, `${options.outPrefix}_screenshots`);
+
   ensureDir(ARTIFACTS_DIR);
-  ensureDir(SHOTS_DIR);
+  ensureDir(shotsDir);
 
   const apiCalls = [];
   const log = [];
@@ -377,10 +526,13 @@ async function run() {
   const summary = {
     startedAt: new Date().toISOString(),
     plan: {
-      difficulty: "Normal",
-      wavesTarget: TARGET_WAVES,
-      selectionPreference: ["Topaz", "Sapphire", "Diamond", "Aquamarine", "Emerald", "Ruby"],
-      strategy: "Place 5 towers, keep best preferred gem, run wave, repeat.",
+      difficulty: options.difficulty,
+      wavesTarget: options.waves,
+      selectionPreference: Object.keys(policy.typeWeights),
+      qualityPreference: Object.keys(policy.qualityWeights),
+      strategy: "Place 5 towers, select by policy scores, optional upgrade chance, run wave, repeat.",
+      policySource: policy.source,
+      policyPath: options.policyPath,
     },
     server: { host: HOST, port: PORT },
     waves: [],
@@ -406,18 +558,18 @@ async function run() {
 
     await waitForScene(page);
     await wait(STEP_WAIT_MS);
-    await capture(page, log, "loaded");
+    await capture(page, log, "loaded", shotsDir);
 
-    await setDifficultyNormal(page);
+    await setDifficulty(page, options.difficulty);
     await wait(STEP_WAIT_MS);
-    await capture(page, log, "difficulty_normal");
+    await capture(page, log, `difficulty_${options.difficulty}`, shotsDir);
 
-    for (let wave = 1; wave <= TARGET_WAVES; wave += 1) {
+    for (let wave = 1; wave <= options.waves; wave += 1) {
       const phaseInfo = await ensurePlacePhase(page);
-      await capture(page, log, `wave_${wave}_place_phase_${phaseInfo.phaseName || "unknown"}`);
+      await capture(page, log, `wave_${wave}_place_phase_${phaseInfo.phaseName || "unknown"}`, shotsDir);
 
       const placed = await placeFiveTowers(page, candidateTiles);
-      await capture(page, log, `wave_${wave}_placed_${placed.roundTowerCount}`);
+      await capture(page, log, `wave_${wave}_placed_${placed.roundTowerCount}`, shotsDir);
 
       if (placed.roundTowerCount < 5) {
         summary.waves.push({
@@ -429,8 +581,8 @@ async function run() {
         break;
       }
 
-      const pick = await chooseAndKeep(page);
-      await capture(page, log, `wave_${wave}_keep_${pick.ok ? "ok" : "fail"}`);
+      const pick = await chooseAndKeep(page, policy);
+      await capture(page, log, `wave_${wave}_keep_${pick.ok ? "ok" : "fail"}`, shotsDir);
 
       if (!pick.ok) {
         summary.waves.push({
@@ -443,7 +595,12 @@ async function run() {
       }
 
       const result = await waitWaveEnd(page);
-      const post = await capture(page, log, `wave_${wave}_resolved_${result.ok ? "ok" : "timeout"}`);
+      const post = await capture(
+        page,
+        log,
+        `wave_${wave}_resolved_${result.ok ? "ok" : "timeout"}`,
+        shotsDir,
+      );
 
       summary.waves.push({
         wave,
@@ -462,7 +619,7 @@ async function run() {
     summary.status = "ok";
     summary.finishedAt = new Date().toISOString();
 
-    await context.tracing.stop({ path: TRACE_PATH });
+    await context.tracing.stop({ path: tracePath });
     await context.close();
     await browser.close();
     browser = null;
@@ -483,15 +640,15 @@ async function run() {
     }
   }
 
-  fs.writeFileSync(LOG_PATH, JSON.stringify(log, null, 2), "utf8");
-  fs.writeFileSync(SUMMARY_PATH, JSON.stringify(summary, null, 2), "utf8");
+  fs.writeFileSync(logPath, JSON.stringify(log, null, 2), "utf8");
+  fs.writeFileSync(summaryPath, JSON.stringify(summary, null, 2), "utf8");
 
   const out = {
     status: summary.status,
-    summaryPath: path.relative(ROOT, SUMMARY_PATH).replace(/\\/g, "/"),
-    logPath: path.relative(ROOT, LOG_PATH).replace(/\\/g, "/"),
-    tracePath: path.relative(ROOT, TRACE_PATH).replace(/\\/g, "/"),
-    screenshotsDir: path.relative(ROOT, SHOTS_DIR).replace(/\\/g, "/"),
+    summaryPath: path.relative(ROOT, summaryPath).replace(/\\/g, "/"),
+    logPath: path.relative(ROOT, logPath).replace(/\\/g, "/"),
+    tracePath: path.relative(ROOT, tracePath).replace(/\\/g, "/"),
+    screenshotsDir: path.relative(ROOT, shotsDir).replace(/\\/g, "/"),
     wavesResolved: summary.waves.length,
     finalWaveState: summary.waves.length ? summary.waves[summary.waves.length - 1].endState : null,
   };

@@ -36,6 +36,12 @@ npx playwright install chromium
 node run_headless_solver.js
 ```
 
+### Policy-driven run (ML policy)
+
+```bash
+node run_headless_solver.js --policy artifacts/ml_policy_v2.json --difficulty normal --waves 3 --out-prefix ml_policy_run
+```
+
 ### Generated artifacts
 
 - `artifacts/run_summary.json` — wave-by-wave outcomes and captured server action payloads.
@@ -43,8 +49,49 @@ node run_headless_solver.js
 - `artifacts/screenshots/` — chronological screenshots showing progression.
 - `artifacts/trace.zip` — Playwright trace for replay/debug.
 
+## Machine Learning strategy optimization (SOTA 2026)
+
+This repository now contains a simulator-driven ML optimization pipeline:
+
+1. `ml_train_strategy.py` trains policy weights with a Cross-Entropy Method (CEM) optimizer over a model-based GemTD simulator.
+2. `run_headless_solver.js` executes the learned policy against the real game loop in headless Chromium.
+3. `ml_compare_policies.py` compares baseline-vs-learned headless outcomes.
+
+### Train policy
+
+```bash
+uv run python ml_train_strategy.py \
+  --iterations 10 \
+  --population 24 \
+  --episodes 6 \
+  --eval-episodes 64 \
+  --policy-out artifacts/ml_policy_v2.json \
+  --history-out artifacts/ml_training_history_v2.json \
+  --eval-out artifacts/ml_evaluation_v2.json
+```
+
+### Compare baseline vs learned (headless)
+
+```bash
+node run_headless_solver.js --out-prefix mltest_default --difficulty normal --waves 2
+node run_headless_solver.js --out-prefix mltest_v2 --policy artifacts/ml_policy_v2.json --difficulty normal --waves 2
+uv run python ml_compare_policies.py \
+  --default artifacts/mltest_default_summary.json \
+  --learned artifacts/mltest_v2_summary.json \
+  --out artifacts/ml_headless_comparison_v2.json
+```
+
+### ML artifact outputs
+
+- `artifacts/ml_policy_v2.json` — learned policy weights (type/quality preferences + upgrade decision coefficients).
+- `artifacts/ml_training_history_v2.json` — per-iteration optimization history.
+- `artifacts/ml_evaluation_v2.json` — offline simulator baseline-vs-learned metrics.
+- `artifacts/ml_headless_comparison_v2.json` — online runtime transfer comparison.
+
 ## How to use
 
 - Read `gem_strategy_guide.md` for high-level strategy and tower composition.
 - Use `environment_stats.json` and `solver_results.json` for raw model data.
-- Use `run_headless_solver.js` for reproducible local gameplay automation and progression evidence.
+- Use `ml_train_strategy.py` to optimize policies in simulation.
+- Use `run_headless_solver.js` to validate strategy progression in the real runtime loop.
+- Use `ml_compare_policies.py` to quantify policy transfer performance.
