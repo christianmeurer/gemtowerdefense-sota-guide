@@ -1,0 +1,75 @@
+body {
+	background-color: #dddedc;
+	font-family:Tahoma;
+	font-size:small;
+	padding: 0;
+	margin: 0;
+}
+
+#content {
+	width: 800px;
+	margin: 0px auto;
+	text-align: center;
+	padding: 0px;
+	border-right:1px solid #000000;
+	border-left:1px solid #000000;
+	background-color:#ffffff;
+}
+
+.textBody {	
+	margin: 0px 10px 20px 10px;
+	text-align: center;					
+}
+	
+
+
+.footer {
+
+	color:white;
+	background-color: #414341;	
+	text-align: center;
+	padding: 5px 0px 5px 0px;	
+}
+
+ul#tabnav { 
+	float:left;
+	width:100%;
+	padding: 0 0 15px 0;
+	margin: -3px 0 0 0 ;
+	list-style-type:none;
+	text-align: center;
+	font: bold 12px Arial, sans-serif;
+}
+
+ul#tabnav li {
+display: inline;
+}
+
+body#tab1 li.tab1 a, body#tab2 li.tab2 a, body#tab3 li.tab3 a, body#tab4 li.tab4 a, body#tab5 li.tab5 a  { 
+float:left;
+background-color: #fff;
+color: #000; 
+padding-top: 5px;
+width: 162px; 
+position: relative;
+}
+
+ul#tabnav li a { 
+float:left;
+padding: 5px 0px;
+border: 1px solid #06619a;
+background-color: #2595d7;
+color: #fff;
+width: 162px; 
+text-decoration: none;
+position: relative;
+margin-right: -5px;
+
+}
+
+ul#tabnav a:hover {
+background: #fff;
+color: #000;
+}
+
+.btn {background-color:#e9e9e9; border: 1px solid #336699; margin: 0 5px 0 5px; vertical-align: bottom}
