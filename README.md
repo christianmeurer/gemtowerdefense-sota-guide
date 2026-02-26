@@ -18,6 +18,33 @@ This repository contains a full programmatic teardown, simulation, and mathemati
 * **Phase 3: Guide Synthesis**
   Distilled complex formulas into a simple, actionable tier list and mazing heuristic.
 
+## Headless local solver automation
+
+The repository now includes a full local headless runner implemented in `run_headless_solver.js` that:
+
+1. Starts a local static server.
+2. Patches `js/game.js` at serve-time to expose the Phaser game instance.
+3. Runs the game via Playwright in Chromium headless mode.
+4. Applies deterministic strategy actions (difficulty select, tower placement, keep-selection, wave progression).
+5. Captures progression artifacts (screenshots, structured logs, trace).
+
+### Run it
+
+```bash
+npm install
+npx playwright install chromium
+node run_headless_solver.js
+```
+
+### Generated artifacts
+
+- `artifacts/run_summary.json` — wave-by-wave outcomes and captured server action payloads.
+- `artifacts/run_log.json` — step-by-step state snapshots with phase/HUD values.
+- `artifacts/screenshots/` — chronological screenshots showing progression.
+- `artifacts/trace.zip` — Playwright trace for replay/debug.
+
 ## How to use
 
-Read the `gem_strategy_guide.md` for gameplay instructions, or interact with the Python simulation files if you wish to run your own scenarios and pathfinding tweaks!
+- Read `gem_strategy_guide.md` for high-level strategy and tower composition.
+- Use `environment_stats.json` and `solver_results.json` for raw model data.
+- Use `run_headless_solver.js` for reproducible local gameplay automation and progression evidence.
