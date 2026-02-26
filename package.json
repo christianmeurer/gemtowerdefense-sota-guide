@@ -1,0 +1,24 @@
+{
+  "name": "www.gemtowerdefense.com",
+  "version": "1.0.0",
+  "description": "This repository contains a full programmatic teardown, simulation, and mathematically proven State-Of-The-Art (SOTA) strategy for beating Gem Tower Defense (2026 Edition).",
+  "main": "extract_stats.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/christianmeurer/gemtowerdefense-sota-guide.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/christianmeurer/gemtowerdefense-sota-guide/issues"
+  },
+  "homepage": "https://github.com/christianmeurer/gemtowerdefense-sota-guide#readme",
+  "devDependencies": {
+    "playwright": "^1.58.2"
+  }
+}
